@@ -1,0 +1,50 @@
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: my-otel-run-service
+  namespace: train-max-20260104
+  annotations:
+    run.googleapis.com/ingress: all
+spec:
+  template:
+    metadata:
+      annotations:
+        run.googleapis.com/container-dependencies: '{"app-container":["otel-collector-sidecar"]}'
+    spec:
+      containers:
+        # 容器 1：业务应用容器（新增主应用健康检查，防止超时被杀）
+        - image: us-docker.pkg.dev/train-max-20260104/app-repo/my-otel-app:v8
+          name: app-container
+          ports:
+            - containerPort: 8080
+          env:
+            - name: GOOGLE_CLOUD_PROJECT
+              value: "train-max-20260104"
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://localhost:4318"
+          resources:
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          # 👇 新增以下针对主应用的启动探针，给它更宽裕的初始化时间
+          startupProbe:
+            httpGet:
+              port: 8080
+              path: /   # 探测你的 Flask 首页
+            initialDelaySeconds: 5  # 给应用 5 秒的初始冷启动缓冲时间
+            periodSeconds: 3        # 每 3 秒检查一次
+            failureThreshold: 5     # 允许失败 5 次（总共给应用留出了 20秒左右的启动时间）
+
+        # 容器 2：OTel Collector 边车容器（保持不变）
+        - image: us-docker.pkg.dev/train-max-20260104/app-repo/otel-collector:v8
+          name: otel-collector-sidecar
+          resources:
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          startupProbe:
+            httpGet:
+              port: 13133
+              path: /
+            periodSeconds: 2
+            failureThreshold: 3

@@ -1,0 +1,53 @@
+# 1. 彻底删掉之前置于最顶层被无视的旧版 telemetry 块
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 20
+  batch:
+    send_batch_size: 512
+    timeout: 5s
+  resourcedetection:
+    detectors: [gcp]
+    timeout: 2s
+
+exporters:
+  googlecloud:
+    metric:
+      prefix: "custom.googleapis.com/"
+    trace:
+
+service:
+  # 2. 必须在新版专用的 service 块下，使用标准的 readers 声明 Prometheus 端口
+  telemetry:
+    metrics:
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: '127.0.0.1'
+                port: 8889  # 在这里完美重定向，绕过 Cloud Run 底层 8888 冲突
+                
+  extensions: [health_check]
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, resourcedetection, batch]
+      exporters: [googlecloud]
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, resourcedetection, batch]
+      exporters: [googlecloud]
